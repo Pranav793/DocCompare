@@ -66,6 +66,8 @@ doccompare run [REPO]
   --config, -c TEXT         Path to doccompare.yaml
   --rebuild-index           Force re-index into ChromaDB (ignores cache)
   --skip-dead-code          Don't flag unreachable symbols as dead code
+  --doc-repo TEXT           GitHub URL for a remote documentation repo
+  --doc-repo-branch TEXT    Branch to use for the remote doc repo
   --verbose, -v             Debug logging
 ```
 
@@ -183,6 +185,9 @@ source_paths:
 doc_paths:
   - docs/
   - README.md
+doc_repo:
+  url: https://github.com/yourorg/your-docs-repo   # remote documentation repo
+  branch: main                                       # branch to use (default: repo default)
 git:
   old_ref: main
   new_ref: HEAD
@@ -200,6 +205,29 @@ output:
     - html
     - terminal
 ```
+
+### Remote documentation repo
+
+If your documentation lives in a separate GitHub repository, you can point doccompare at it directly — no manual cloning required.
+
+**Via CLI flags:**
+
+```bash
+doccompare run --doc-repo https://github.com/AnyLog-co/documentation
+doccompare run --doc-repo https://github.com/AnyLog-co/documentation --doc-repo-branch main
+```
+
+**Via config file:**
+
+```yaml
+doc_repo:
+  url: https://github.com/AnyLog-co/documentation
+  branch: main
+```
+
+The remote repo is shallow-cloned into `.doccompare/repos/` on first run and updated with `git pull` on subsequent runs. This works alongside local `doc_paths` — documentation from both sources is merged together.
+
+Run `doccompare clean` to remove the cached clone.
 
 ### Environment variables
 

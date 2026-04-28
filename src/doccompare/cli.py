@@ -48,6 +48,30 @@ def _load_project_config(
     return cfg
 
 
+def _resolve_doc_repo(cfg: "ProjectConfig") -> list[Path]:  # noqa: F821
+    """If a remote doc repo is configured, clone/update it and return the local path."""
+    from doccompare.repo_fetcher import fetch_doc_repo, is_git_url
+
+    url = cfg.doc_repo.url
+    if not url:
+        return []
+    if not is_git_url(url):
+        console.print(f"  [yellow]Warning: doc_repo URL doesn't look like a GitHub URL: {url}[/yellow]")
+        return []
+
+    repo_root = Path(cfg.config_dir) / cfg.repo
+    cache_root = repo_root / ".doccompare" / "repos"
+
+    with console.status(f"[bold]Fetching doc repo: {url}[/bold]"):
+        local_path = fetch_doc_repo(url, branch=cfg.doc_repo.branch, cache_root=cache_root)
+
+    console.print(f"  [dim]Doc repo:[/dim] {url}")
+    if cfg.doc_repo.branch:
+        console.print(f"  [dim]Branch:[/dim]   {cfg.doc_repo.branch}")
+    console.print(f"  [dim]Cached:[/dim]   {local_path}")
+    return [local_path]
+
+
 def _resolve_paths(
     cfg: "ProjectConfig",  # noqa: F821
     code_path: Path | None,
@@ -75,6 +99,11 @@ def _resolve_paths(
     else:
         result = discover_repo(config_dir / cfg.repo)
         doc_paths = result["doc_paths"]
+
+    # Append remote doc repo if configured
+    remote_docs = _resolve_doc_repo(cfg)
+    if remote_docs:
+        doc_paths.extend(remote_docs)
 
     return source_paths, doc_paths
 
@@ -143,6 +172,8 @@ def analyze(
     api_key: str = typer.Option(None, "--api-key", help="LLM API key (overrides env)"),
     model: str = typer.Option(None, "--model", "-m", help="LLM model (overrides config)"),
     config: str = typer.Option(None, "--config", "-c", help="Path to doccompare.yaml"),
+    doc_repo: str = typer.Option(None, "--doc-repo", help="GitHub URL for remote documentation repo"),
+    doc_repo_branch: str = typer.Option(None, "--doc-repo-branch", help="Branch to use for remote doc repo"),
     verbose: bool = typer.Option(False, "--verbose", "-v"),
 ) -> None:
     """Analyze documentation gaps: compare source code against existing docs."""
@@ -150,6 +181,10 @@ def analyze(
     cfg = _load_project_config(config, api_key=api_key, model=model)
     if no_llm:
         cfg.llm.enabled = False
+    if doc_repo:
+        cfg.doc_repo.url = doc_repo
+    if doc_repo_branch:
+        cfg.doc_repo.branch = doc_repo_branch
 
     source_paths, doc_paths = _resolve_paths(cfg, code_path, docs_path)
     output_dir = Path(output) if output else Path(cfg.output.directory)
@@ -206,11 +241,17 @@ def drift(
     new: str = typer.Option(None, "--new", help="New branch/commit/tag"),
     output: Path = typer.Option(None, "--output", "-o", help="Output directory"),
     config: str = typer.Option(None, "--config", "-c", help="Path to doccompare.yaml"),
+    doc_repo: str = typer.Option(None, "--doc-repo", help="GitHub URL for remote documentation repo"),
+    doc_repo_branch: str = typer.Option(None, "--doc-repo-branch", help="Branch to use for remote doc repo"),
     verbose: bool = typer.Option(False, "--verbose", "-v"),
 ) -> None:
     """Detect documentation drift between two git refs."""
     _setup_logging(verbose)
     cfg = _load_project_config(config)
+    if doc_repo:
+        cfg.doc_repo.url = doc_repo
+    if doc_repo_branch:
+        cfg.doc_repo.branch = doc_repo_branch
 
     repo_path = Path(repo) if repo else Path(cfg.config_dir) / cfg.repo
     old_ref = old or cfg.git.old_ref
@@ -267,11 +308,17 @@ def generate(
     api_key: str = typer.Option(None, "--api-key", help="LLM API key (overrides env)"),
     model: str = typer.Option(None, "--model", "-m", help="LLM model (overrides config)"),
     config: str = typer.Option(None, "--config", "-c", help="Path to doccompare.yaml"),
+    doc_repo: str = typer.Option(None, "--doc-repo", help="GitHub URL for remote documentation repo"),
+    doc_repo_branch: str = typer.Option(None, "--doc-repo-branch", help="Branch to use for remote doc repo"),
     verbose: bool = typer.Option(False, "--verbose", "-v"),
 ) -> None:
     """Generate improved documentation for identified gaps."""
     _setup_logging(verbose)
     cfg = _load_project_config(config, api_key=api_key, model=model)
+    if doc_repo:
+        cfg.doc_repo.url = doc_repo
+    if doc_repo_branch:
+        cfg.doc_repo.branch = doc_repo_branch
 
     source_paths, doc_paths = _resolve_paths(cfg, code_path, docs_path)
     output_dir = Path(output) if output else Path(cfg.output.directory)
@@ -324,6 +371,8 @@ def run(
     config: str = typer.Option(None, "--config", "-c", help="Path to doccompare.yaml"),
     rebuild_index: bool = typer.Option(False, "--rebuild-index", help="Force rebuild ChromaDB index"),
     skip_dead_code: bool = typer.Option(False, "--skip-dead-code", help="Don't flag unreachable symbols"),
+    doc_repo: str = typer.Option(None, "--doc-repo", help="GitHub URL for remote documentation repo"),
+    doc_repo_branch: str = typer.Option(None, "--doc-repo-branch", help="Branch to use for remote doc repo"),
     verbose: bool = typer.Option(False, "--verbose", "-v"),
 ) -> None:
     """Run the multi-agent pipeline: parse, analyze, cross-reference, generate docs."""
@@ -331,6 +380,10 @@ def run(
     cfg = _load_project_config(config, api_key=api_key, model=model)
     if no_llm:
         cfg.llm.enabled = False
+    if doc_repo:
+        cfg.doc_repo.url = doc_repo
+    if doc_repo_branch:
+        cfg.doc_repo.branch = doc_repo_branch
 
     output_dir = Path(output) if output else Path(cfg.output.directory)
     formats = cfg.output.formats
@@ -441,6 +494,10 @@ def init(
         "repo": ".",
         "source_paths": source_paths or ["src/"],
         "doc_paths": doc_paths or ["docs/", "README.md"],
+        "doc_repo": {
+            "url": "",
+            "branch": "",
+        },
         "git": {"old_ref": "main", "new_ref": "HEAD"},
         "llm": {
             "model": "gpt-4o-mini",

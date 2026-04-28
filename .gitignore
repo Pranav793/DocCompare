@@ -11,3 +11,5 @@ build/
 venv/
 .pytest_cache/
 .ruff_cache/
+.doccompare/
+doccompare_output/

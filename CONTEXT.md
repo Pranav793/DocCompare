@@ -33,6 +33,7 @@ src/doccompare/
 ├── cli.py                          # Typer CLI entry point (run, graph, analyze, drift, generate, init, clean)
 ├── config.py                       # ProjectConfig + load_config() from doccompare.yaml / env / defaults
 ├── discovery.py                    # Auto-discovers source_paths and doc_paths in a repo
+├── repo_fetcher.py                 # Clone/update remote doc repos (GitHub URLs → .doccompare/repos/)
 ├── llm.py                          # llm_call() wrapper around litellm+instructor with retries/timeouts
 │
 ├── models/
@@ -210,7 +211,7 @@ FinalReport.total_symbols_analyzed, .features_found, .undocumented_features, .se
 | `doccompare init [PATH]` | Create doccompare.yaml |
 | `doccompare clean [PATH]` | Remove generated files + ChromaDB cache |
 
-Key flags for `run`: `--no-llm`, `--api-key`, `--model`, `--rebuild-index`, `--skip-dead-code`, `--verbose`
+Key flags for `run`: `--no-llm`, `--api-key`, `--model`, `--rebuild-index`, `--skip-dead-code`, `--doc-repo`, `--doc-repo-branch`, `--verbose`
 
 ## Dependencies
 
@@ -226,6 +227,15 @@ Dev: `pytest`, `pytest-asyncio`, `ruff`
 - **tree-sitter language detection**: Based on file extension. `.tsx` files use the TypeScript TSX grammar.
 - **Entry point detection**: Uses heuristic patterns (decorators, naming conventions, export analysis). May miss custom frameworks.
 - **Call graph completeness**: Static analysis cannot resolve dynamic dispatch, `eval()`, or runtime-computed function names. The graph represents a best-effort static approximation.
+
+## Remote Documentation Repo
+
+If documentation lives in a separate GitHub repository, doccompare can fetch it automatically:
+- Set `doc_repo.url` in `doccompare.yaml` or pass `--doc-repo <url>` on the CLI
+- Optionally set `doc_repo.branch` or `--doc-repo-branch` (defaults to the repo's default branch)
+- The repo is shallow-cloned (depth=1) into `.doccompare/repos/<owner>-<repo>/`
+- On subsequent runs, the cached clone is updated with `git pull`
+- Remote docs are merged with any local `doc_paths`
 
 ## Configuration Priority
 

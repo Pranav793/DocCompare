@@ -42,12 +42,18 @@ class OutputConfig(BaseModel):
 
 # ─── Top-level project config (from YAML) ──────────────────────────
 
+class DocRepoConfig(BaseModel):
+    url: str = ""
+    branch: str = ""
+
+
 class ProjectConfig(BaseModel):
     """Everything that can be set in doccompare.yaml."""
 
     repo: str = "."
     source_paths: list[str] = Field(default_factory=list)
     doc_paths: list[str] = Field(default_factory=list)
+    doc_repo: DocRepoConfig = Field(default_factory=DocRepoConfig)
     git: GitConfig = Field(default_factory=GitConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
     output: OutputConfig = Field(default_factory=OutputConfig)
