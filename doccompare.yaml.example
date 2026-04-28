@@ -1,0 +1,40 @@
+# ─── doccompare configuration ───────────────────────────────────────
+# Copy this to doccompare.yaml and edit for your project.
+# All paths are relative to this file's location (or absolute).
+# CLI flags override anything set here.
+
+# ─── Source ─────────────────────────────────────────────────────────
+# Point at a repo root and doccompare will auto-discover source code
+# and documentation directories. Or set them explicitly below.
+repo: .
+
+# Explicit paths (override auto-discovery when set):
+# source_paths:
+#   - src/
+#   - lib/
+# doc_paths:
+#   - docs/
+#   - README.md
+
+# ─── Git / Drift Detection ─────────────────────────────────────────
+# Set these to enable drift detection between two refs.
+# git:
+#   old_ref: main
+#   new_ref: HEAD
+
+# ─── LLM Settings ──────────────────────────────────────────────────
+llm:
+  model: gpt-4o-mini        # any litellm-supported model string
+  temperature: 0.2
+  max_concurrency: 5
+  timeout: 180               # seconds per LLM call
+  max_doc_symbols: 40        # max symbols to fully document (rest are triaged out)
+  enabled: true              # set to false for heuristic-only mode
+
+# ─── Output ─────────────────────────────────────────────────────────
+output:
+  directory: doccompare_output
+  formats:                   # which report formats to generate
+    - markdown
+    - html
+    - terminal

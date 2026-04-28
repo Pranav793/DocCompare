@@ -1,0 +1,385 @@
+"""HTML report renderer — produces a self-contained HTML file for each report type."""
+
+from __future__ import annotations
+
+from doccompare.models.analysis import (
+    CoverageStatus,
+    DriftReport,
+    GapReport,
+    GenerationResult,
+    Severity,
+)
+from doccompare.models.reports import FinalReport
+
+_SEVERITY_COLORS = {"high": "#e74c3c", "medium": "#f39c12", "low": "#3498db"}
+_COVERAGE_COLORS = {
+    "documented": "#27ae60",
+    "undocumented": "#e74c3c",
+    "partially_documented": "#f39c12",
+}
+
+
+def _css() -> str:
+    return """
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+               line-height: 1.6; color: #1a1a2e; background: #f8f9fa; padding: 2rem; }
+        .container { max-width: 960px; margin: 0 auto; }
+        h1 { font-size: 1.8rem; margin-bottom: 0.5rem; color: #1a1a2e; }
+        h2 { font-size: 1.3rem; margin-top: 2rem; margin-bottom: 0.75rem; color: #2d3436;
+             border-bottom: 2px solid #dfe6e9; padding-bottom: 0.3rem; }
+        h3 { font-size: 1.1rem; margin-top: 1.2rem; margin-bottom: 0.5rem; }
+        .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+                        gap: 1rem; margin: 1.5rem 0; }
+        .summary-card { background: #fff; border-radius: 8px; padding: 1.2rem;
+                        box-shadow: 0 1px 3px rgba(0,0,0,0.1); text-align: center; }
+        .summary-card .number { font-size: 2rem; font-weight: 700; }
+        .summary-card .label { font-size: 0.85rem; color: #636e72; margin-top: 0.25rem; }
+        .coverage-bar { height: 8px; background: #dfe6e9; border-radius: 4px;
+                        margin: 1rem 0; overflow: hidden; }
+        .coverage-fill { height: 100%; border-radius: 4px; transition: width 0.3s; }
+        table { width: 100%; border-collapse: collapse; margin: 1rem 0; background: #fff;
+                border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        th { background: #2d3436; color: #fff; padding: 0.75rem 1rem; text-align: left;
+             font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.5px; }
+        td { padding: 0.65rem 1rem; border-bottom: 1px solid #f1f2f6; font-size: 0.9rem; }
+        tr:last-child td { border-bottom: none; }
+        tr:hover td { background: #f8f9fa; }
+        .badge { display: inline-block; padding: 0.15rem 0.6rem; border-radius: 12px;
+                 font-size: 0.75rem; font-weight: 600; color: #fff; }
+        .quote { background: #fff; border-left: 4px solid #6c5ce7; padding: 1rem 1.2rem;
+                 margin: 1rem 0; border-radius: 0 8px 8px 0; font-style: italic;
+                 color: #636e72; }
+        code { background: #f1f2f6; padding: 0.15rem 0.4rem; border-radius: 3px;
+               font-family: 'SF Mono', Monaco, monospace; font-size: 0.85em; }
+        .suggestion { background: #fff; border-radius: 8px; padding: 1rem 1.2rem;
+                      margin: 0.75rem 0; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .suggestion ul { margin-left: 1.5rem; margin-top: 0.5rem; }
+        .suggestion li { margin-bottom: 0.3rem; }
+        .drift-card { background: #fff; border-radius: 8px; padding: 1rem 1.2rem;
+                      margin: 0.75rem 0; box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+                      border-left: 4px solid #dfe6e9; }
+        .gen-section { background: #fff; border-radius: 8px; padding: 1.2rem;
+                       margin: 1rem 0; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .gen-section pre { background: #2d3436; color: #dfe6e9; padding: 1rem;
+                           border-radius: 6px; overflow-x: auto; margin: 0.5rem 0; }
+        .gen-section .rationale { font-size: 0.85rem; color: #636e72; font-style: italic;
+                                  margin-top: 0.75rem; }
+        .footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #dfe6e9;
+                  font-size: 0.8rem; color: #b2bec3; text-align: center; }
+    </style>
+    """
+
+
+def _badge(text: str, color: str) -> str:
+    return f'<span class="badge" style="background:{color}">{text}</span>'
+
+
+def _severity_badge(severity: Severity) -> str:
+    return _badge(severity.value.upper(), _SEVERITY_COLORS[severity.value])
+
+
+def _coverage_badge(status: CoverageStatus) -> str:
+    labels = {
+        "documented": "Documented",
+        "undocumented": "Undocumented",
+        "partially_documented": "Partial",
+    }
+    return _badge(labels[status.value], _COVERAGE_COLORS[status.value])
+
+
+def _wrap_html(title: str, body: str) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{title}</title>
+    {_css()}
+</head>
+<body>
+<div class="container">
+{body}
+<div class="footer">Generated by doccompare</div>
+</div>
+</body>
+</html>"""
+
+
+# ─── Gap report ─────────────────────────────────────────────────────
+
+def render_gap_report_html(report: GapReport) -> str:
+    parts: list[str] = []
+    parts.append("<h1>Documentation Gap Analysis</h1>")
+
+    pct = report.coverage_percentage
+    fill_color = "#27ae60" if pct >= 80 else "#f39c12" if pct >= 50 else "#e74c3c"
+    parts.append(f"""
+    <div class="summary-grid">
+        <div class="summary-card">
+            <div class="number">{report.total_public_symbols}</div>
+            <div class="label">Public Symbols</div>
+        </div>
+        <div class="summary-card">
+            <div class="number" style="color:#27ae60">{report.documented_count}</div>
+            <div class="label">Documented</div>
+        </div>
+        <div class="summary-card">
+            <div class="number" style="color:#e74c3c">{report.undocumented_count}</div>
+            <div class="label">Undocumented</div>
+        </div>
+        <div class="summary-card">
+            <div class="number" style="color:#f39c12">{report.partially_documented_count}</div>
+            <div class="label">Partial</div>
+        </div>
+    </div>
+    <div class="coverage-bar">
+        <div class="coverage-fill" style="width:{pct}%; background:{fill_color}"></div>
+    </div>
+    <p style="text-align:center; font-weight:600; font-size:1.1rem; color:{fill_color}">
+        {pct}% Coverage
+    </p>
+    """)
+
+    if report.summary:
+        parts.append(f'<div class="quote">{report.summary}</div>')
+
+    for label, severity in [("High Priority", Severity.HIGH),
+                             ("Medium Priority", Severity.MEDIUM),
+                             ("Low Priority", Severity.LOW)]:
+        items = [g for g in report.gaps if g.severity == severity]
+        if not items:
+            continue
+        parts.append(f"<h2>{label} Gaps</h2>")
+        parts.append("<table><tr><th>Symbol</th><th>Kind</th><th>Status</th><th>Issue</th></tr>")
+        for g in items:
+            parts.append(
+                f"<tr><td><code>{g.qualified_name}</code></td>"
+                f"<td>{g.kind}</td>"
+                f"<td>{_coverage_badge(g.coverage)}</td>"
+                f"<td>{g.summary}</td></tr>"
+            )
+        parts.append("</table>")
+
+    with_suggestions = [g for g in report.gaps if g.suggestions]
+    if with_suggestions:
+        parts.append("<h2>Improvement Suggestions</h2>")
+        for g in with_suggestions:
+            parts.append(f'<div class="suggestion"><h3><code>{g.qualified_name}</code></h3><ul>')
+            for s in g.suggestions:
+                parts.append(f"<li>{s}</li>")
+            parts.append("</ul>")
+            if g.matching_doc_sections:
+                parts.append(
+                    f'<p style="font-size:0.85rem;color:#636e72;margin-top:0.5rem">'
+                    f'Referenced in: {", ".join(g.matching_doc_sections)}</p>'
+                )
+            parts.append("</div>")
+
+    return _wrap_html("Gap Analysis Report", "\n".join(parts))
+
+
+# ─── Drift report ──────────────────────────────────────────────────
+
+def render_drift_report_html(report: DriftReport) -> str:
+    parts: list[str] = []
+    parts.append("<h1>Documentation Drift Report</h1>")
+
+    parts.append(f"""
+    <div class="summary-grid">
+        <div class="summary-card">
+            <div class="number">{report.total_changes}</div>
+            <div class="label">Code Changes</div>
+        </div>
+        <div class="summary-card">
+            <div class="number" style="color:#e74c3c">{report.stale_sections}</div>
+            <div class="label">Stale Sections</div>
+        </div>
+        <div class="summary-card">
+            <div class="number">{len(report.drift_items)}</div>
+            <div class="label">Drift Items</div>
+        </div>
+    </div>
+    """)
+
+    if report.summary:
+        parts.append(f'<div class="quote">{report.summary}</div>')
+
+    for label, severity in [("High Priority", Severity.HIGH),
+                             ("Medium Priority", Severity.MEDIUM),
+                             ("Low Priority", Severity.LOW)]:
+        items = [d for d in report.drift_items if d.severity == severity]
+        if not items:
+            continue
+        parts.append(f"<h2>{label}</h2>")
+        for item in items:
+            header = " &gt; ".join(item.header_path) if item.header_path else "(no section)"
+            sev_color = _SEVERITY_COLORS[item.severity.value]
+            parts.append(
+                f'<div class="drift-card" style="border-left-color:{sev_color}">'
+                f"<h3>{item.doc_file} &mdash; {header}</h3>"
+                f"<p><strong>Reason:</strong> {item.reason}</p>"
+                f"<p><strong>Suggestion:</strong> {item.suggestion}</p>"
+            )
+            if item.related_symbol_change:
+                sc = item.related_symbol_change
+                parts.append(
+                    f"<p><em>Change:</em> <code>{sc.qualified_name}</code> &mdash; "
+                    f"{sc.change_kind.value}</p>"
+                )
+            parts.append("</div>")
+
+    return _wrap_html("Drift Report", "\n".join(parts))
+
+
+# ─── Generated docs ────────────────────────────────────────────────
+
+def render_generated_docs_html(result: GenerationResult) -> str:
+    parts: list[str] = []
+    parts.append("<h1>Generated Documentation</h1>")
+    if result.summary:
+        parts.append(f'<div class="quote">{result.summary}</div>')
+
+    for doc in result.generated_docs:
+        content_html = doc.content.replace("\n", "<br>")
+        parts.append(
+            f'<div class="gen-section">'
+            f"<h2>{doc.section_title}</h2>"
+            f"<div>{content_html}</div>"
+        )
+        if doc.rationale:
+            parts.append(f'<div class="rationale">{doc.rationale}</div>')
+        parts.append("</div>")
+
+    return _wrap_html("Generated Documentation", "\n".join(parts))
+
+
+# ─── Final report (multi-agent pipeline) ───────────────────────────
+
+def render_final_report_html(report: FinalReport) -> str:
+    parts: list[str] = []
+    parts.append("<h1>Documentation Analysis Report</h1>")
+
+    if report.summary:
+        parts.append(f'<div class="quote">{report.summary}</div>')
+
+    grid_cards = f"""
+    <div class="summary-grid">
+        <div class="summary-card">
+            <div class="number">{report.total_symbols_analyzed}</div>
+            <div class="label">Symbols Analyzed</div>
+        </div>
+        <div class="summary-card">
+            <div class="number" style="color:#27ae60">{report.sections_generated}</div>
+            <div class="label">Sections Generated</div>
+        </div>
+        <div class="summary-card">
+            <div class="number" style="color:#f39c12">{len(report.deprecation_notices)}</div>
+            <div class="label">Deprecation Notices</div>
+        </div>"""
+    if report.features_found:
+        grid_cards += f"""
+        <div class="summary-card">
+            <div class="number" style="color:#6c5ce7">{report.features_found}</div>
+            <div class="label">Features Found</div>
+        </div>
+        <div class="summary-card">
+            <div class="number" style="color:#e74c3c">{report.undocumented_features}</div>
+            <div class="label">Undocumented Features</div>
+        </div>"""
+    grid_cards += "\n    </div>"
+    parts.append(grid_cards)
+
+    if report.architecture_overview:
+        parts.append("<h2>Architecture Overview</h2>")
+        overview_html = report.architecture_overview.replace("\n", "<br>")
+        parts.append(f'<div class="gen-section"><div>{overview_html}</div></div>')
+
+    if report.features:
+        parts.append("<h2>Feature Map</h2>")
+        parts.append(
+            "<table><tr><th>Feature</th><th>Symbols</th><th>Files</th>"
+            "<th>Status</th><th>Gap</th></tr>"
+        )
+        for f in report.features:
+            if f.has_documentation:
+                status = _badge("Documented", "#27ae60")
+            else:
+                status = _badge("Undocumented", "#e74c3c")
+            gap_text = f.doc_gap[:80] if f.doc_gap else ""
+            parts.append(
+                f"<tr><td><strong>{f.name}</strong></td>"
+                f"<td>{len(f.key_symbols)}</td>"
+                f"<td>{len(f.files)}</td>"
+                f"<td>{status}</td>"
+                f"<td>{gap_text}</td></tr>"
+            )
+        parts.append("</table>")
+
+        undoc = [f for f in report.features if not f.has_documentation]
+        if undoc:
+            parts.append("<h3>Undocumented Feature Details</h3>")
+            for f in undoc:
+                parts.append(
+                    f'<div class="drift-card" style="border-left-color:#6c5ce7">'
+                    f"<h3>{f.name}</h3>"
+                )
+                if f.description:
+                    parts.append(f"<p>{f.description}</p>")
+                syms = ", ".join(f"<code>{s}</code>" for s in f.key_symbols[:8])
+                parts.append(f"<p><strong>Key symbols:</strong> {syms}</p>")
+                files = ", ".join(f.files[:5])
+                parts.append(f"<p><strong>Files:</strong> {files}</p>")
+                if f.entry_points:
+                    eps = ", ".join(f"<code>{s}</code>" for s in f.entry_points[:5])
+                    parts.append(f"<p><strong>Entry points:</strong> {eps}</p>")
+                parts.append("</div>")
+
+    if report.coverage_summary:
+        parts.append("<h2>Coverage Summary</h2>")
+        parts.append(f'<div class="quote">{report.coverage_summary}</div>')
+
+    if report.deprecation_notices:
+        parts.append("<h2>Deprecation Notices</h2>")
+        for notice in report.deprecation_notices:
+            parts.append(
+                f'<div class="drift-card" style="border-left-color:#e74c3c">'
+                f"<h3>{notice.doc_file} &mdash; {notice.doc_section}</h3>"
+            )
+            if notice.related_symbols:
+                syms = ", ".join(f"<code>{s}</code>" for s in notice.related_symbols)
+                parts.append(f"<p>Related symbols: {syms}</p>")
+            parts.append(f"<p><strong>Suggestion:</strong> {notice.suggestion}</p>")
+            parts.append("</div>")
+
+    feature_sections = [s for s in report.generated_sections if s.is_feature_doc]
+    symbol_sections = [s for s in report.generated_sections if not s.is_feature_doc]
+
+    if feature_sections:
+        parts.append("<h2>Generated Feature Documentation</h2>")
+        for section in feature_sections:
+            content_html = section.content.replace("\n", "<br>")
+            parts.append(
+                f'<div class="gen-section" style="border-left:4px solid #6c5ce7">'
+                f"<h3>{section.title}</h3>"
+                f"<div>{content_html}</div>"
+            )
+            if section.rationale:
+                parts.append(f'<div class="rationale">{section.rationale}</div>')
+            parts.append("</div>")
+
+    if symbol_sections:
+        parts.append("<h2>Generated Symbol Documentation</h2>")
+        for section in symbol_sections:
+            content_html = section.content.replace("\n", "<br>")
+            parts.append(
+                f'<div class="gen-section">'
+                f"<h3>{section.title}</h3>"
+                f"<div>{content_html}</div>"
+            )
+            if section.rationale:
+                parts.append(f'<div class="rationale">{section.rationale}</div>')
+            parts.append("</div>")
+
+    return _wrap_html("Documentation Analysis Report", "\n".join(parts))
